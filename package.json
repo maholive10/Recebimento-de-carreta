@@ -1,0 +1,11 @@
+{
+  "name": "recebimento-carretas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Registro de recebimentos de carretas (Porto Amazonas - PR / Dourado - SP)",
+  "dependencies": {
+    "@upstash/redis": "^1.41.0",
+    "@vercel/blob": "^2.8.2"
+  }
+}
