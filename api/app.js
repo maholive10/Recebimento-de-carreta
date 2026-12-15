@@ -4,7 +4,7 @@ import { Redis } from '@upstash/redis';
 import { put } from '@vercel/blob';
 import crypto from 'node:crypto';
 
-const ORIGENS = ['PORTO AMAZONAS - PR', 'DOURADO - SP'];
+const ORIGENS = ['PORTO AMAZONAS - PR', 'DOURADO - SP', 'PROGATO'];
 const STATUS = ['aguardando', 'descarga', 'concluida'];
 const STATUS_TXT = { aguardando: 'Aguardando', descarga: 'Em descarga', concluida: 'Concluída' };
 const TURNOS = ['T1', 'T2', 'T3'];
@@ -172,14 +172,16 @@ function exigirPor(b) {
   return por;
 }
 
-async function validarBasico(r) {
+async function validarBasico(r, antigo) {
   if (!ORIGENS.includes(r.origem)) throw erro(400, 'Selecione a origem.');
   const t = r.transportadoraId ? await db().hget(K.transportadoras, txt(r.transportadoraId, 40)) : null;
   if (!t) throw erro(400, 'Selecione a transportadora.');
   const or = String(r.or ?? '').replace(/\D/g, '').slice(0, 30);
   if (!or) throw erro(400, 'Informe a OR (somente números).');
-  const carga = txt(r.carga, 60);
-  if (!carga) throw erro(400, 'Informe a carga (NF).');
+  const carga = String(r.carga ?? '').trim();
+  if (!carga) throw erro(400, 'Informe o número da carga.');
+  // até 4 dígitos; registros antigos podem manter o valor que já tinham
+  if (!/^\d{1,4}$/.test(carga) && !(antigo && carga === antigo.carga)) throw erro(400, 'O número da carga deve ter até 4 dígitos (somente números).');
   const placa = normPlaca(r.placa);
   if (!placaValida(placa)) throw erro(400, 'Placa inválida. Use o formato ABC1D23 ou ABC-1234.');
   const peso = Number(r.pesoTotal);
@@ -221,7 +223,8 @@ function validarOcorrencias(b, estrito) {
     if (avaria && !fotosAvaria.length) throw erro(400, 'Inclua ao menos uma foto de evidência da avaria.');
     if (sobraFalta && !itensSF.length) throw erro(400, 'Adicione os produtos com sobra ou falta.');
     if (sobraFalta && itensSF.some((i) => !['Sobra', 'Falta'].includes(i.tipo))) throw erro(400, 'Marque sobra ou falta em cada produto.');
-    if (sobraFalta && !fotosSF.length) throw erro(400, 'Inclua ao menos uma foto de evidência da sobra/falta.');
+    // foto obrigatória só quando há sobra; falta registra apenas os produtos
+    if (sobraFalta && itensSF.some((i) => i.tipo === 'Sobra') && !fotosSF.length) throw erro(400, 'Inclua ao menos uma foto de evidência da sobra.');
   }
   return { avaria, itensAvaria, fotosAvaria, sobraFalta, itensSF, fotosSF, observacao: txt(b.observacao, 2000) };
 }
@@ -309,7 +312,7 @@ function resumo(campo, v) {
 async function editar(b, sess) {
   const old = await obterRec(b.id);
   const r = b.r || {};
-  const base = await validarBasico(r);
+  const base = await validarBasico(r, old);
   if (base.or !== old.or) await checarOR(base.or, old.id, b.confirmarDuplicado);
   const status = STATUS.includes(r.status) ? r.status : old.status;
   const turno = TURNOS.includes(r.turno) ? r.turno : old.turno;
@@ -364,7 +367,9 @@ function limparCad(tipo, it) {
     if (!codigo || !descricao) throw erro(400, 'Código e descrição são obrigatórios.');
     let peso = Number(it.pesoKg);
     if (!(peso > 0)) peso = pesoDaDescricao(descricao);
-    return { ...base, codigo, descricao, ean: txt(it.ean, 20).replace(/\D/g, ''), pesoKg: round(peso) };
+    const v = it.valorUnit === '' || it.valorUnit == null ? null : Number(it.valorUnit);
+    const valorUnit = v !== null && Number.isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : null;
+    return { ...base, codigo, descricao, ean: txt(it.ean, 20).replace(/\D/g, ''), pesoKg: round(peso), valorUnit };
   }
   if (tipo === 'colaboradores') {
     const nome = txt(it.nome, 120);
@@ -388,9 +393,35 @@ async function cadSalvar(b) {
   return { item };
 }
 
+const codChave = (c) => norm(c).replace(/[^A-Z0-9]/g, '');
+
+// Planilha de valores: código, produto e valor unitário. Atualiza só o valor dos produtos já cadastrados.
+async function importarValores(itens) {
+  const todos = vals(await db().hgetall(K.produtos));
+  const mapa = new Map(todos.map((x) => [codChave(x.codigo), x]));
+  const gravar = {}, naoEncontrados = [];
+  let atualizados = 0, ignorados = 0;
+  for (const it of itens) {
+    const v = Number(it.valorUnit);
+    if (!it.codigo || !Number.isFinite(v) || v < 0) { ignorados++; continue; }
+    const ex = mapa.get(codChave(it.codigo));
+    if (!ex) { naoEncontrados.push(`${txt(it.codigo, 40)}${it.descricao ? ' — ' + txt(it.descricao, 80) : ''}`); continue; }
+    gravar[ex.id] = { ...ex, valorUnit: Math.round(v * 100) / 100 };
+    atualizados++;
+  }
+  const ids = Object.keys(gravar);
+  for (let i = 0; i < ids.length; i += 500) {
+    const ch = {};
+    ids.slice(i, i + 500).forEach((id) => (ch[id] = gravar[id]));
+    await db().hset(K.produtos, ch);
+  }
+  return { atualizados, ignorados, naoEncontrados: naoEncontrados.length, listaNaoEncontrados: naoEncontrados.slice(0, 100) };
+}
+
 async function cadImportar(b) {
   if (!CADASTROS.includes(b.tipo)) throw erro(400, 'Cadastro inválido.');
   const itens = (Array.isArray(b.itens) ? b.itens : []).slice(0, 5000);
+  if (b.tipo === 'produtos' && b.soValor) return importarValores(itens);
   const todos = vals(await db().hgetall(K[b.tipo]));
   const mapa = new Map(todos.map((x) => [chave(b.tipo, x), x]));
   const gravar = {};

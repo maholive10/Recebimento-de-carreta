@@ -1,6 +1,6 @@
 # Recebimento de Carretas
 
-App web para registrar os recebimentos de carretas das fábricas **Porto Amazonas – PR** e **Dourado – SP**: chegada → descarga → conclusão, com avarias, sobras/faltas, fotos de evidência, dashboard e relatórios em PDF e Excel.
+App web para registrar os recebimentos de carretas das origens **Porto Amazonas – PR**, **Dourado – SP** e **Progato**: chegada → descarga → conclusão, com avarias, sobras/faltas, fotos de evidência, dashboard e relatórios em PDF e Excel.
 
 Roda em celular, tablet e PC. Hospedagem: **Vercel** + **Upstash Redis** (dados) + **Vercel Blob** (fotos).
 
@@ -69,6 +69,7 @@ Depois faça **Redeploy** de novo.
 ### Formato das listas para importar
 
 - **Produtos:** colunas `Código`, `Descrição` e, opcional, `Peso (kg)`. Se o peso ficar vazio, o app lê da descrição (`7,5KG`, `15KG`, `400G`, `12X85G` = 1,02 kg). Produtos sem peso aparecem marcados em vermelho na lista.
+- **Valores dos produtos (R$):** em Cadastros → Produtos, use **Importar valores (R$)** com uma planilha de 3 colunas: `Código`, `Produto` e `Valor unitário` (há um **Modelo de valores** para baixar). Só o valor dos produtos já cadastrados é atualizado; códigos que não existem no cadastro aparecem numa lista ao final. O valor também pode ser digitado em **Editar** no produto.
 - **Colaboradores:** `Nome`, `Função`, `Turno` (`T1`, `T2`, `T3`, ou só `1`, `2`, `3`).
   - Para aparecer na lista de **operador**, a função precisa conter a palavra *empilhadeira*.
   - Para aparecer na lista de **conferente**, a função precisa conter *conferente*.
@@ -88,7 +89,7 @@ Reimportar a mesma lista **atualiza** os itens existentes (mesmo código, ou mes
 2. **Iniciar descarga:** escolhe um ou mais operadores de empilhadeira e conferentes. A lista mostra só as pessoas do turno atual; marque "mostrar todos os turnos" para ver o resto.
 3. **Finalizar recebimento:** responde se teve avaria e se teve sobra/falta.
    - Em cada caso, informa produto, quantidade e tipo. O peso é calculado automaticamente (quantidade × peso unitário).
-   - É obrigatório incluir pelo menos 1 foto (no máximo 5) em cada tipo de ocorrência.
+   - Foto (de 1 a 5) é obrigatória para **avaria** e **sobra**. Para **falta**, basta registrar os produtos e as quantidades; a foto é opcional.
    - Há também um campo de observação.
 
 **Permissões**
@@ -111,6 +112,12 @@ Remover um item **inativa** o cadastro. Ele some das listas de lançamento, mas 
 - Filtros: dia, mês ou período, mais origem, transportadora, turno, status, ocorrência e busca por placa/OR/NF.
 - **PDF:** resumo, tabela das carretas e detalhamento das ocorrências com as fotos.
 - **Excel:** abas Recebimentos (uma linha por carreta), Avarias, Sobras e Faltas, Fotos (com os links) e Filtro.
+- **Valores (R$):** o PDF, o Excel e a ficha do registro mostram o valor unitário e o valor total de cada produto avariado, em sobra ou em falta. O valor vem do cadastro de produtos na hora em que o relatório é gerado, então atualizar a planilha de valores também atualiza os relatórios de períodos anteriores.
+
+**Campos da chegada**
+
+- **Carga:** somente números, até 4 dígitos.
+- **Peso total da NF:** o app entende `20.157,00`, `20157,00`, `20.157`, `20,157` e `20157` como 20.157 kg (ponto ou vírgula seguidos de 3 dígitos = milhar). Ao sair do campo ele mostra o valor formatado, e pede confirmação se o peso ficar abaixo de 1.000 kg.
 - Também dá para baixar o PDF de um único registro, na tela de detalhe.
 
 **Turnos:** T1 06h–14h · T2 14h–22h · T3 22h–06h (horário de Brasília).
